@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // generate-feeds.mjs — Writes public/rss.xml and public/sitemap-news.xml before
 // `vite build` so they land in dist/ as static files. Run via the `build` script.
-// Mirrors generate-sitemap.mjs (same Supabase credential fallbacks).
+// Mirrors generate-sitemap.mjs (same Supabase credential fallbacks). Production
+// serves /sitemap-news.xml from the request-time Pages Function
+// functions/sitemap-news.xml.js; the static copy here is a build-time snapshot and
+// uses the same 48-hour policy (scripts/lib/sitemaps.mjs).
 
 import { writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
+import { renderNewsSitemap, selectNewsSitemapEntries } from './lib/sitemaps.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(__dirname, '..', 'public');
@@ -41,13 +45,6 @@ function toRfc822(iso) {
   return d.toUTCString();
 }
 
-// W3C datetime for Google News <news:publication_date>
-function toW3c(iso) {
-  const d = iso ? new Date(iso) : new Date();
-  if (Number.isNaN(d.getTime())) return new Date().toISOString();
-  return d.toISOString();
-}
-
 function stripHtml(s) {
   return String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -58,7 +55,7 @@ async function fetchNews() {
   });
   const { data, error } = await supabase
     .from('immigration_news')
-    .select('id, title, summary, content, category, source_url, published_at, updated_at, is_urgent, source_verified')
+    .select('id, title, summary, content, category, status, source_url, published_at, updated_at, is_urgent, source_verified')
     .eq('status', 'published')
     .order('published_at', { ascending: false })
     .limit(100);
@@ -101,31 +98,10 @@ ${items.join('\n')}
 `;
 
   // ---------- Google News sitemap ----------
-  // Google News sitemaps may contain up to 1,000 URLs but only articles from the last 2 days.
-  const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
-  const newsUrls = news
-    .filter((a) => {
-      const t = a.published_at ? new Date(a.published_at).getTime() : 0;
-      return !Number.isNaN(t) && t >= twoDaysAgo;
-    })
-    .map((a) => `  <url>
-    <loc>${esc(`${BASE_URL}/news/${a.id}`)}</loc>
-    <news:news>
-      <news:publication>
-        <news:name>${esc(SITE_TITLE)}</news:name>
-        <news:language>en</news:language>
-      </news:publication>
-      <news:publication_date>${toW3c(a.published_at)}</news:publication_date>
-      <news:title>${esc(a.title)}</news:title>
-    </news:news>
-  </url>`);
-
-  const newsSitemap = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
-${newsUrls.join('\n')}
-</urlset>
-`;
+  // Shared policy: original publication time within the last 48 hours; edits never
+  // re-date an old story; unsupported rows excluded; an empty sitemap is valid.
+  const { entries: newsUrls } = selectNewsSitemapEntries(news, Date.now());
+  const newsSitemap = renderNewsSitemap(newsUrls);
 
   await writeFile(join(PUBLIC, 'rss.xml'), rss, 'utf8');
   await writeFile(join(PUBLIC, 'sitemap-news.xml'), newsSitemap, 'utf8');

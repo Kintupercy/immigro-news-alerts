@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // generate-sitemap.mjs — Writes public/sitemap.xml before `vite build` so it
-// ends up in dist/ and is served as a static file (bypassing any edge-function
-// proxy in _redirects). Run automatically via the `build` npm script.
+// ends up in dist/. Production serves /sitemap.xml from the request-time Pages
+// Function functions/sitemap.xml.js (routed in public/_routes.json); this static
+// file is only a build-time snapshot. Both use scripts/lib/sitemaps.mjs, so lastmod
+// is the row's real content time (never the build date). Run via the `build` script.
 
 import { writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
+import { STATIC_PAGES, buildMainSitemapEntries, renderUrlset } from './lib/sitemaps.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(__dirname, '..', 'public');
-const BASE_URL = 'https://immigronews.com';
 
 const SUPABASE_URL =
   process.env.VITE_SUPABASE_URL ||
@@ -22,34 +24,12 @@ const SUPABASE_ANON_KEY =
   process.env.SUPABASE_ANON_KEY ||
   'sb_publishable_Wn6QDYJFnIMuhOSHsRjUlA_WpFVy3-v';
 
-function esc(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-const STATIC_PAGES = [
-  { loc: '/',           priority: '1.0', changefreq: 'daily'   },
-  { loc: '/news',       priority: '0.9', changefreq: 'hourly'  },
-  { loc: '/blog',       priority: '0.8', changefreq: 'daily'   },
-  { loc: '/faq',        priority: '0.7', changefreq: 'monthly' },
-  { loc: '/signup',     priority: '0.6', changefreq: 'monthly' },
-  { loc: '/resources',  priority: '0.5', changefreq: 'monthly' },
-  { loc: '/about',      priority: '0.5', changefreq: 'monthly' },
-  { loc: '/contact',    priority: '0.4', changefreq: 'monthly' },
-  { loc: '/privacy',    priority: '0.3', changefreq: 'yearly'  },
-  { loc: '/terms',      priority: '0.3', changefreq: 'yearly'  },
-  { loc: '/disclaimer', priority: '0.3', changefreq: 'yearly'  },
-];
-
 async function fetchNewsPosts() {
   try {
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
     const { data, error } = await supabase
       .from('immigration_news')
-      .select('id, updated_at, published_at')
+      .select('id, status, source_url, updated_at, published_at')
       .eq('status', 'published')
       .not('source_url', 'is', null)
       .order('published_at', { ascending: false })
@@ -73,7 +53,7 @@ async function fetchBlogPosts() {
     });
     const { data, error } = await supabase
       .from('blog_articles')
-      .select('slug, updated_at, published_at')
+      .select('slug, status, updated_at, published_at')
       .eq('status', 'published')
       .order('published_at', { ascending: false })
       .limit(500);
@@ -91,49 +71,13 @@ async function fetchBlogPosts() {
 }
 
 async function main() {
-  const today = new Date().toISOString().split('T')[0];
-
   const [newsPosts, blogPosts] = await Promise.all([fetchNewsPosts(), fetchBlogPosts()]);
+  const entries = buildMainSitemapEntries({ newsRows: newsPosts, blogRows: blogPosts, nowMs: Date.now() });
 
-  const urlEntries = [
-    ...STATIC_PAGES.map(p => `  <url>
-    <loc>${esc(`${BASE_URL}${p.loc}`)}</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>${p.changefreq}</changefreq>
-    <priority>${p.priority}</priority>
-  </url>`),
-    ...blogPosts.map(r => {
-      const lastmod = (r.updated_at || r.published_at || today).split('T')[0];
-      return `  <url>
-    <loc>${esc(`${BASE_URL}/blog/${r.slug}`)}</loc>
-    <lastmod>${lastmod}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>`;
-    }),
-    ...newsPosts.map(r => {
-      const lastmod = (r.updated_at || r.published_at || today).split('T')[0];
-      return `  <url>
-    <loc>${esc(`${BASE_URL}/news/${r.id}`)}</loc>
-    <lastmod>${lastmod}</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>`;
-    }),
-  ];
-
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-        xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9
-        http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd">
-${urlEntries.join('\n')}
-</urlset>
-`;
-
-  await writeFile(join(PUBLIC, 'sitemap.xml'), xml, 'utf8');
+  await writeFile(join(PUBLIC, 'sitemap.xml'), renderUrlset(entries), 'utf8');
   console.log(
-    `[sitemap] Written public/sitemap.xml — ${STATIC_PAGES.length} static + ${newsPosts.length} news + ${blogPosts.length} blog routes.`
+    `[sitemap] Written public/sitemap.xml — ${STATIC_PAGES.length} static + ${entries.length - STATIC_PAGES.length} news/blog routes ` +
+    `(${entries.filter((e) => e.lastmod).length} with content lastmod; static pages carry none).`
   );
 }
 

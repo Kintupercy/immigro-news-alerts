@@ -81,7 +81,7 @@ test('news publication is not enumerated by the build-time snapshot pipeline', (
   const script = readFileSync(new URL('../scripts/prerender.mjs', import.meta.url), 'utf8');
   assert.ok(!script.includes(".from('immigration_news')"), 'news routes must be request-time, not a finite build snapshot');
 });
-test('limits Functions invocations to news detail routes', () => {
+test('limits Functions invocations to news detail and sitemap routes', () => {
   const file = new URL('../public/_routes.json', import.meta.url); assert.ok(existsSync(file), '_routes.json must exist');
-  assert.deepEqual(JSON.parse(readFileSync(file)), { version: 1, include: ['/news/*'], exclude: [] });
+  assert.deepEqual(JSON.parse(readFileSync(file)), { version: 1, include: ['/news/*', '/sitemap.xml', '/sitemap-news.xml'], exclude: [] });
 });
