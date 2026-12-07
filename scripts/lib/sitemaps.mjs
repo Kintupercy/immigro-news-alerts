@@ -12,10 +12,10 @@
 // cannot be served or verified as published articles are excluded with a reason. An
 // empty sitemap is valid.
 //
-// Main sitemap lastmod: the latest real content time of the row (published_at or the
-// deliberate updated_at the refresh scripts set), never a future or unparseable value
-// and never the build/request time. Static pages have no verifiable content date, so
-// they carry no lastmod rather than the build date.
+// Main sitemap lastmod: the last real write to the row (updated_at, set at insert and by
+// the deliberate editorial refresh scripts; else published_at), never a future or
+// unparseable value and never the build/request time. Static pages have no verifiable
+// content date, so they carry no lastmod rather than the build date.
 
 export const SITE_URL = 'https://immigronews.com';
 export const PUBLICATION_NAME = 'ImmigroNews';
@@ -119,10 +119,16 @@ ${urls}</urlset>
 `;
 }
 
+// The last real write to the page content: updated_at (set at insert and by deliberate
+// editorial refreshes; no automatic trigger in the tracked migrations), else published_at.
+// Future/unparseable values are ignored, so lastmod never moves without a write.
 export function contentLastModified(row, nowMs) {
   const latestAllowed = nowMs + CLOCK_SKEW_MS;
-  const times = [row?.published_at, row?.updated_at].map(parseTimestamp).filter((t) => t !== null && t <= latestAllowed);
-  return times.length ? toW3c(Math.max(...times)) : null;
+  for (const value of [row?.updated_at, row?.published_at]) {
+    const t = parseTimestamp(value);
+    if (t !== null && t <= latestAllowed) return toW3c(t);
+  }
+  return null;
 }
 
 export function buildMainSitemapEntries({ newsRows = [], blogRows = [], nowMs }) {

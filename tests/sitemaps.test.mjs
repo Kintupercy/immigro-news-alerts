@@ -129,12 +129,15 @@ test('news: XML escapes titles and strips characters that are illegal in XML 1.0
 });
 
 // ---------------------------------------------------------------- Main sitemap lastmod policy
-test('main: lastmod is the latest real content time (edited row -> updated_at; untouched row -> published_at)', async () => {
+test('main: lastmod is the last real content write (valid updated_at, else published_at)', async () => {
   const { contentLastModified } = await policy();
   assert.equal(contentLastModified({ published_at: '2026-08-01T10:00:00Z', updated_at: '2026-12-01T10:03:00.123Z' }, NOW), '2026-12-01T10:03:00Z');
   assert.equal(contentLastModified({ published_at: '2026-08-01T10:00:00Z', updated_at: null }, NOW), '2026-08-01T10:00:00Z');
-  // Federal Register style: ingested (updated_at) before its official publication time.
-  assert.equal(contentLastModified({ published_at: '2026-12-07T05:00:00Z', updated_at: '2026-12-05T13:00:00Z' }, NOW), '2026-12-07T05:00:00Z');
+  // Federal Register style: written 40h before its official publication time. lastmod is the write,
+  // and must not jump when the clock passes published_at (no content changed then).
+  const fr = { published_at: '2026-12-07T05:00:00Z', updated_at: '2026-12-05T13:00:00Z' };
+  assert.equal(contentLastModified(fr, NOW), '2026-12-05T13:00:00Z');
+  assert.equal(contentLastModified(fr, Date.parse('2026-12-06T00:00:00Z')), '2026-12-05T13:00:00Z');
 });
 
 test('main: future and unparseable timestamps never become lastmod; with none left, lastmod is omitted', async () => {
